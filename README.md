@@ -20,6 +20,7 @@ Inno Setup sprievodca v troch krokoch:
 | `INSTALUJ.cmd` + `PZS-Instalator.ps1` | jednoduché okno v PowerShelli (bez kompilácie) |
 | `INSTALUJ-bez-okna.cmd` + `install-pzs.ps1` | to isté bez okna, výpis v konzole |
 | `Certifikaty/` | certifikáty NCZI |
+| `Grafika/` | ikona a obrázky sprievodcu (eZdravie, 100–200 % DPI) |
 
 ## Pred kompiláciou
 
