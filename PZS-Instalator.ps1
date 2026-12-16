@@ -1,7 +1,8 @@
-﻿# PZS instalator - okno s 2 krokmi: 1) SafeNet Minidriver x64, 2) certifikaty NCZI
+﻿# PZS instalator - okno s 3 krokmi: 1) SafeNet Minidriver x64, 2) certifikaty NCZI, 3) PIN
+#  Krok 3: Uprava opakovaneho vyziadania PIN (CardDisconnectPowerDownDelay=28800, restart SCardSvr)
 #  Krok 2: CA certifikaty -> CurrentUser\CA, koncove -> CurrentUser\AddressBook (bez admin prav)
 #          Root (subject = issuer) -> Doveryhodne korenove CA - Podnik (certutil -enterprise, cez UAC)
-param([ValidateSet('Gui','SafeNet','Root')][string]$Mode = 'Gui')
+param([ValidateSet('Gui','SafeNet','Root','Pin')][string]$Mode = 'Gui')
 
 $Root    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $CertDir = Join-Path $Root 'Certifikaty'
@@ -22,6 +23,18 @@ if ($Mode -eq 'SafeNet') {
     $log = Join-Path $env:TEMP 'safenet-install.log'
     $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i',"`"$($msi.FullName)`"",'/qn','/norestart','/l*v',"`"$log`"")
     exit $p.ExitCode
+}
+if ($Mode -eq 'Pin') {
+    $paths = @('HKLM:\Software\Microsoft\Cryptography\Calais')
+    if ([Environment]::Is64BitOperatingSystem) { $paths += 'HKLM:\Software\Wow6432Node\Microsoft\Cryptography\Calais' }
+    try {
+        foreach ($k in $paths) {
+            if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+            Set-ItemProperty -Path $k -Name 'CardDisconnectPowerDownDelay' -Value 28800 -Type DWord -ErrorAction Stop
+        }
+    } catch { exit 1 }
+    try { Restart-Service SCardSvr -Force -ErrorAction Stop } catch { exit 2 }
+    exit 0
 }
 if ($Mode -eq 'Root') {
     $rc = 0
@@ -56,12 +69,12 @@ $red   = [System.Drawing.Color]::FromArgb(196,43,28)
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Inštalácia PZS – eZdravie'
-$form.ClientSize = New-Object System.Drawing.Size(520, 400)
+$form.ClientSize = New-Object System.Drawing.Size(520, 480)
 $form.StartPosition = 'CenterScreen'; $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false
 $form.Font = $font; $form.BackColor = [System.Drawing.Color]::White
 
 $title = New-Object System.Windows.Forms.Label
-$title.Text = 'Inštalácia v dvoch krokoch'; $title.Font = New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold)
+$title.Text = 'Inštalácia v troch krokoch'; $title.Font = New-Object System.Drawing.Font('Segoe UI', 14, [System.Drawing.FontStyle]::Bold)
 $title.Location = (New-Object System.Drawing.Point(20, 15)); $title.AutoSize = $true; $form.Controls.Add($title)
 
 function New-Step($y, $head, $desc, $btnText) {
@@ -75,13 +88,14 @@ function New-Step($y, $head, $desc, $btnText) {
 $step1 = New-Step 60  'Krok 1 – SafeNet (x64)' 'Ovládač pre čipovú kartu / token. Vyžaduje potvrdenie správcu (UAC).' 'Inštalovať'
 $step2 = New-Step 140 'Krok 2 – Certifikáty' 'Certifikáty NCZI do používateľa, Root CA do dôveryhodných podnikových.' 'Inštalovať'
 $step2.Button.Enabled = $false
+$step3 = New-Step 220 'Krok 3 – Opakované vyžiadanie PIN' 'Karta ostane aktívna 8 hodín (registry Calais) a reštartuje sa služba Smart Card.' 'Nastaviť'
 
 $logBox = New-Object System.Windows.Forms.TextBox
 $logBox.Multiline = $true; $logBox.ReadOnly = $true; $logBox.ScrollBars = 'Vertical'
-$logBox.Location = (New-Object System.Drawing.Point(20, 220)); $logBox.Size = (New-Object System.Drawing.Size(480, 125)); $logBox.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$logBox.Location = (New-Object System.Drawing.Point(20, 300)); $logBox.Size = (New-Object System.Drawing.Size(480, 125)); $logBox.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $form.Controls.Add($logBox)
 
-$close = New-Object System.Windows.Forms.Button; $close.Text = 'Zavrieť'; $close.Location = (New-Object System.Drawing.Point(400, 355)); $close.Size = (New-Object System.Drawing.Size(100, 32))
+$close = New-Object System.Windows.Forms.Button; $close.Text = 'Zavrieť'; $close.Location = (New-Object System.Drawing.Point(400, 435)); $close.Size = (New-Object System.Drawing.Size(100, 32))
 $close.Add_Click({ $form.Close() }); $form.Controls.Add($close)
 
 function Write-Log($t) { $logBox.AppendText("$t`r`n"); [System.Windows.Forms.Application]::DoEvents() }
@@ -122,6 +136,19 @@ $step2.Button.Add_Click({
     if ($rc -eq 0) { Write-Log '  ✔ Root CA pridaný.' } elseif ($rc -eq 1223) { Write-Log '  ✖ UAC zamietnuté – Root CA nepridaný.'; $ok = $false } else { Write-Log "  ✖ certutil kód $rc"; $ok = $false }
     if ($ok) { Set-Status $step2 '✔ Hotovo' $green; Write-Log 'Všetko hotové.' } else { Set-Status $step2 '✖ S chybami' $red }
     $step2.Button.Enabled = $true
+})
+
+$step3.Button.Add_Click({
+    $step3.Button.Enabled = $false; Set-Status $step3 'Nastavujem…' ([System.Drawing.Color]::DarkOrange)
+    Write-Log 'Krok 3: CardDisconnectPowerDownDelay = 28800 (potvrďte UAC)…'
+    $rc = Invoke-Elevated 'Pin'
+    switch ($rc) {
+        0     { Set-Status $step3 '✔ Hotovo' $green; Write-Log '  ✔ Registry nastavené, služba Smart Card reštartovaná.' }
+        2     { Set-Status $step3 '✔ Hotovo (reštart PC)' $green; Write-Log '  Registry nastavené, službu SCardSvr sa nepodarilo reštartovať – reštartujte PC.' }
+        1223  { Set-Status $step3 '✖ Zrušené' $red; Write-Log '  UAC bolo zamietnuté.' }
+        default { Set-Status $step3 "✖ Chyba $rc" $red; Write-Log "  Nepodarilo sa zapísať registry (kód $rc)." }
+    }
+    $step3.Button.Enabled = $true
 })
 
 [void]$form.ShowDialog()

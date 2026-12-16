@@ -1,12 +1,16 @@
 # Inštalátor PZS (eZdravie)
 
-Inno Setup sprievodca v dvoch krokoch:
+Inno Setup sprievodca v troch krokoch:
 
 1. **SafeNet Minidriver x64 10.8 R6** – tichá inštalácia MSI
 2. **Certifikáty NCZI**
    - `NCZI_RootCA-1.crt` → Dôveryhodné koreňové CA – Podnik (`certutil -enterprise -addstore Root`)
    - `services.infra.npz.sk.der` → Aktuálny používateľ \ Iní ľudia
    - ostatné CA → Aktuálny používateľ \ Sprostredkujúce CA (spúšťa sa ako prihlásený používateľ)
+3. **Úprava opakovaného vyžiadania PIN**
+   - `HKLM\Software\Microsoft\Cryptography\Calais` a `...\Wow6432Node\...\Calais`: `CardDisconnectPowerDownDelay` = `28800` (DWORD)
+   - potom reštart služby `SCardSvr`
+   - pozor: kľúč nie je dokumentovaný Microsoftom
 
 ## Súbory
 

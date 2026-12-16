@@ -5,6 +5,10 @@
 ;          - Root CA            -> Dôveryhodné koreňové CA – Podnik (certutil -enterprise Root)
 ;          - koncový certifikát -> Aktuálny používateľ \ Iní ľudia (AddressBook)
 ;          - ostatné (CA)       -> Aktuálny používateľ \ Sprostredkujúce CA (CA)
+;  Krok 3: Úprava opakovaného vyžiadania PIN
+;          - HKLM\Software\(Wow6432Node\)Microsoft\Cryptography\Calais
+;            CardDisconnectPowerDownDelay = 28800 (DWORD, 8 h), potom reštart služby SCardSvr
+;            (kľúč nie je dokumentovaný Microsoftom)
 ;
 ;  Súbor patrí do priečinka "install PZS\install PZS" (vedľa Certifikaty\ a SafeNet-...).
 ;  Pre Inno Setup 7.x (pri 6.x zmaž riadok SetupArchitecture a odkomentuj Architectures*).
@@ -49,18 +53,24 @@ Name: "cs"; MessagesFile: "compiler:Languages\Czech.isl"
 
 [Messages]
 WelcomeLabel1=Inštalácia PZS pre eZdravie
-WelcomeLabel2=Sprievodca nainštaluje v dvoch krokoch:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n%nPred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
+WelcomeLabel2=Sprievodca vykoná tieto kroky:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n  3. Úprava opakovaného vyžiadania PIN%n%nPred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
 SelectTasksDesc=Ktoré kroky sa majú vykonať?
 SelectTasksLabel2=Vyberte kroky inštalácie a kliknite na Ďalej.
 
 [Tasks]
 Name: "safenet"; Description: "Krok 1: SafeNet Minidriver x64 10.8 R6"; GroupDescription: "Kroky inštalácie:"
 Name: "certs";   Description: "Krok 2: Certifikáty NCZI (používateľ + Root CA do podnikových)"; GroupDescription: "Kroky inštalácie:"
+Name: "pin";     Description: "Krok 3: Úprava opakovaného vyžiadania PIN (karta ostane aktívna 8 h)"; GroupDescription: "Kroky inštalácie:"
 
 [Files]
 Source: "{#SafeNetDir}\{#SafeNetMsi}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: safenet
 ; certifikáty do ProgramData, aby ich prečítal aj prihlásený (neadmin) používateľ
 Source: "Certifikaty\*"; DestDir: "{commonappdata}\PZS-Instalator\Certifikaty"; Flags: ignoreversion; Tasks: certs
+
+[Registry]
+; Krok 3 – podľa dokumentu "Úprava registry kľúča": 64-bit aj 32-bit (Wow6432Node) vetva
+Root: HKLM64; Subkey: "Software\Microsoft\Cryptography\Calais"; ValueType: dword; ValueName: "CardDisconnectPowerDownDelay"; ValueData: "28800"; Tasks: pin
+Root: HKLM32; Subkey: "Software\Microsoft\Cryptography\Calais"; ValueType: dword; ValueName: "CardDisconnectPowerDownDelay"; ValueData: "28800"; Tasks: pin
 
 [Code]
 var
@@ -86,7 +96,7 @@ var
   rc: Integer;
   Params: String;
 begin
-  SetStatus('Krok 1/2: Inštalujem SafeNet Minidriver x64…');
+  SetStatus('Krok 1/3: Inštalujem SafeNet Minidriver x64…');
   Params := '/i "' + ExpandConstant('{tmp}\{#SafeNetMsi}') + '" /qn /norestart /l*v "' +
             ExpandConstant('{%TEMP}\safenet-install.log') + '"';
   if not Exec(ExpandConstant('{sys}\msiexec.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, rc) then
@@ -112,13 +122,13 @@ begin
   Certutil := ExpandConstant('{sys}\certutil.exe');
   if CompareText(Name, '{#RootCert}') = 0 then
   begin
-    SetStatus('Krok 2/2: ' + Name + ' → Dôveryhodné koreňové CA (podnik)');
+    SetStatus('Krok 2/3: ' + Name + ' → Dôveryhodné koreňové CA (podnik)');
     Ok := Exec(Certutil, '-enterprise -f -addstore Root "' + FileName + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
   end
   else
   begin
     if CompareText(Name, '{#LeafCert}') = 0 then Store := 'AddressBook' else Store := 'CA';
-    SetStatus('Krok 2/2: ' + Name + ' → používateľ \ ' + Store);
+    SetStatus('Krok 2/3: ' + Name + ' → používateľ \ ' + Store);
     { spustené ako prihlásený používateľ, nie ako admin }
     Ok := ExecAsOriginalUser(Certutil, '-user -f -addstore ' + Store + ' "' + FileName + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
   end;
@@ -148,6 +158,17 @@ begin
   DelTree(ExpandConstant('{commonappdata}\PZS-Instalator'), True, True, True);
 end;
 
+{ ---------------- Krok 3: PIN – reštart služby Smart Card ---------------- }
+procedure RestartSmartCardService;
+var
+  rc: Integer;
+begin
+  SetStatus('Krok 3/3: Reštartujem službu Smart Card (SCardSvr)…');
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -Command "Restart-Service SCardSvr -Force"', '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
+    AddError('Službu SCardSvr sa nepodarilo reštartovať (kód ' + IntToStr(rc) + '). Pomôže reštart PC.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -155,6 +176,7 @@ begin
     WizardForm.ProgressGauge.Style := npbstMarquee;
     if WizardIsTaskSelected('safenet') then InstallSafeNet;
     if WizardIsTaskSelected('certs') then ImportCerts;
+    if WizardIsTaskSelected('pin') then RestartSmartCardService;
     WizardForm.ProgressGauge.Style := npbstNormal;
     if Errors <> '' then
       SuppressibleMsgBox('Inštalácia skončila s chybami:' + #13#10#13#10 + Errors, mbError, MB_OK, IDOK);

@@ -1,4 +1,4 @@
-# Instalacia PZS: SafeNet Minidriver x64 + certifikaty NCZI
+# Instalacia PZS: SafeNet Minidriver x64 + certifikaty NCZI + uprava opakovaneho vyziadania PIN
 #  - Root certifikat (subject = issuer)  -> LocalMachine "Doveryhodne korenove CA - Podnik" (certutil -enterprise Root)  [admin]
 #  - CA (intermediate) certifikaty       -> CurrentUser "Intermediate Certification Authorities" (CA)
 #  - ostatne (koncove) certifikaty       -> CurrentUser "Other People" (AddressBook)
@@ -67,6 +67,17 @@ try {
         1638 { Write-Host "   SafeNet uz je nainstalovany (ina verzia)" }
         default { Write-Warning "   msiexec kod $($p.ExitCode), log: $msiLog"; $rc = $p.ExitCode }
     }
+
+    # ---- Uprava opakovaneho vyziadania PIN (CardDisconnectPowerDownDelay = 28800 s) ----
+    Write-Host " - Uprava opakovaneho vyziadania PIN (registry Calais)"
+    $paths = @('HKLM:\Software\Microsoft\Cryptography\Calais')
+    if ([Environment]::Is64BitOperatingSystem) { $paths += 'HKLM:\Software\Wow6432Node\Microsoft\Cryptography\Calais' }
+    foreach ($k in $paths) {
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        Set-ItemProperty -Path $k -Name 'CardDisconnectPowerDownDelay' -Value 28800 -Type DWord
+        Write-Host "   $k = $((Get-ItemProperty $k).CardDisconnectPowerDownDelay)"
+    }
+    try { Restart-Service SCardSvr -Force; Write-Host "   Sluzba SCardSvr restartovana" } catch { Write-Warning "   SCardSvr sa nepodarilo restartovat: $_" }
 
     # ---- Root certifikat -> Enterprise Trusted Root ----
     foreach ($f in Get-CertFiles) {
