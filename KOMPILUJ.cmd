@@ -7,5 +7,6 @@ if not exist "%ISCC%" set "ISCC=%LocalAppData%\Programs\Inno Setup 7\ISCC.exe"
 if not exist "%ISCC%" ( echo Inno Setup 7 nie je nainstalovany. & pause & exit /b 1 )
 "%ISCC%" PZS-Instalator.iss
 echo.
-echo Vysledok: %~dp0Output\PZS-Instalator.exe
+echo Vysledok (nazov obsahuje datum zostavenia):
+dir /b "%~dp0Output\PZS-Instalator-*.exe"
 pause

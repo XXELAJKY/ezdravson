@@ -30,5 +30,5 @@ MSI od SafeNet nie je v repe (licencia výrobcu, repo je verejné). Skopíruj ho
 SafeNet-Minidriver R6 Post GA\MSI\X64\SafeNet-Minidriver-x64-10.8-R6.msi
 ```
 
-Potom otvor `PZS-Instalator.iss` v Inno Setup 7 a skompiluj. Výsledok bude v `Output\PZS-Instalator.exe`.
+Potom otvor `PZS-Instalator.iss` v Inno Setup 7 a skompiluj. Výsledok bude v `Output\PZS-Instalator-RRRR-MM-DD.exe` (dátum zostavenia je aj v sprievodcovi a vo vlastnostiach .exe).
 Ak nemáš `Languages\Slovak.isl`, skript použije češtinu.

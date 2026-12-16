@@ -16,6 +16,10 @@
 
 #define AppName      "Inštalácia PZS – SafeNet a certifikáty"
 #define AppVersion   "1.0"
+; dátum zostavenia – doplní sa automaticky pri kompilácii
+#define BuildDate    GetDateTimeString('dd/mm/yyyy', '.', ':')
+#define BuildStamp   GetDateTimeString('yyyy/mm/dd', '-', ':')
+#define BuildVer     GetDateTimeString('yyyy/mm/dd', '.', ':')
 #define SafeNetDir   "SafeNet-Minidriver R6 Post GA\MSI\X64"
 #define SafeNetMsi   "SafeNet-Minidriver-x64-10.8-R6.msi"
 #define RootCert     "NCZI_RootCA-1.crt"
@@ -24,7 +28,11 @@
 [Setup]
 AppId={{6B0F3E52-8C1D-4F7A-9E2B-5D4C3A1B0F21}
 AppName={#AppName}
-AppVersion={#AppVersion}
+AppVersion={#AppVersion} ({#BuildDate})
+AppVerName={#AppName} – zostavené {#BuildDate}
+VersionInfoVersion={#BuildVer}.0
+VersionInfoProductVersion={#BuildVer}.0
+VersionInfoDescription=Inštalátor PZS eZdravie, zostavené {#BuildDate}
 AppPublisher=VIAIMAGIA.COM
 AppPublisherURL=https://viaimagia.com
 VersionInfoCompany=VIAIMAGIA.COM
@@ -49,7 +57,7 @@ SetupLogging=yes
 RestartIfNeededByRun=no
 AlwaysRestart=no
 OutputDir=Output
-OutputBaseFilename=PZS-Instalator
+OutputBaseFilename=PZS-Instalator-{#BuildStamp}
 Compression=lzma2
 SolidCompression=yes
 
@@ -63,9 +71,9 @@ Name: "cs"; MessagesFile: "compiler:Languages\Czech.isl"
 #endif
 
 [Messages]
-BeveledLabel=VIAIMAGIA.COM
+BeveledLabel=VIAIMAGIA.COM  ·  zostavené {#BuildDate}
 WelcomeLabel1=Inštalácia PZS pre eZdravie
-WelcomeLabel2=Sprievodca vykoná tieto kroky:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n  3. Úprava opakovaného vyžiadania PIN%n%nPred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
+WelcomeLabel2=Sprievodca vykoná tieto kroky:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n  3. Úprava opakovaného vyžiadania PIN%n%nVerzia balíka: zostavené {#BuildDate}%n%nPred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
 SelectTasksDesc=Ktoré kroky sa majú vykonať?
 SelectTasksLabel2=Vyberte kroky inštalácie a kliknite na Ďalej.
 
