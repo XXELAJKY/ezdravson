@@ -25,6 +25,10 @@
 AppId={{6B0F3E52-8C1D-4F7A-9E2B-5D4C3A1B0F21}
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppPublisher=VIAIMAGIA.COM
+AppPublisherURL=https://viaimagia.com
+VersionInfoCompany=VIAIMAGIA.COM
+AppCopyright=© VIAIMAGIA.COM
 SetupArchitecture=x64
 ; Inno Setup 6.x:
 ;ArchitecturesAllowed=x64compatible
@@ -54,6 +58,7 @@ Name: "cs"; MessagesFile: "compiler:Languages\Czech.isl"
 #endif
 
 [Messages]
+BeveledLabel=VIAIMAGIA.COM
 WelcomeLabel1=Inštalácia PZS pre eZdravie
 WelcomeLabel2=Sprievodca vykoná tieto kroky:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n  3. Úprava opakovaného vyžiadania PIN%n%nPred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
 SelectTasksDesc=Ktoré kroky sa majú vykonať?
