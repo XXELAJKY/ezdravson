@@ -37,6 +37,8 @@ DisableWelcomePage=no
 ShowLanguageDialog=no
 WizardStyle=modern
 SetupLogging=yes
+RestartIfNeededByRun=no
+AlwaysRestart=no
 OutputDir=Output
 OutputBaseFilename=PZS-Instalator
 Compression=lzma2
@@ -183,7 +185,10 @@ begin
   end;
 end;
 
-function NeedRestart(): Boolean;
+{ Reštart PC sa nikdy neponúka ani nevykonáva – iba sa odporučí na poslednej stránke }
+procedure CurPageChanged(CurPageID: Integer);
 begin
-  Result := NeedsRestart;
+  if (CurPageID = wpFinished) and NeedsRestart then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      'SafeNet odporúča reštart počítača. Nemusíte ho robiť hneď – reštartujte PC neskôr, keď sa vám to hodí.';
 end;
