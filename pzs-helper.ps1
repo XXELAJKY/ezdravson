@@ -1,10 +1,11 @@
 ﻿# Pomocny skript instalatora PZS (spusta ho PZS-Instalator.exe s admin pravami)
 #  -Mode UserCerts : importuje CA certifikaty do PRIHLASENEHO pouzivatela, aj ked setup bezi pod inym (admin) uctom
 #  -Mode Import    : samotny import (bezi uz ako prihlaseny pouzivatel cez naplanovanu ulohu)
+#  -Mode MachineCerts : importuje CA certifikaty do pocitaca (LocalMachine) pre vsetkych pouzivatelov
 #  -Mode SCard     : restart sluzby Smart Card (SCardSvr) s cakanim a opakovanim
 # Navratove kody: 0 = OK, 10 = varovanie (pozri log), ine = chyba
 param(
-  [ValidateSet('UserCerts','Import','SCard')][string]$Mode,
+  [ValidateSet('UserCerts','MachineCerts','Import','SCard')][string]$Mode,
   [string]$CertDir,
   [string]$LeafCert = 'services.infra.npz.sk.der',
   [string]$RootCert = 'NCZI_RootCA-1.crt',
@@ -12,14 +13,15 @@ param(
 )
 function W($t) { $l = "{0:HH:mm:ss} {1}" -f (Get-Date), $t; if ($Log) { Add-Content -Path $Log -Value $l -Encoding UTF8 } }
 
-function Import-ForCurrentUser {
+function Import-Certs([switch]$Machine) {
   $rc = 0
   foreach ($f in Get-ChildItem -Path $CertDir -File) {
     if ($f.Name -ieq $RootCert) { continue }
     $store = if ($f.Name -ieq $LeafCert) { 'AddressBook' } else { 'CA' }
-    $out = & certutil.exe -user -f -addstore $store $f.FullName 2>&1
+    if ($Machine) { $out = & certutil.exe -f -addstore $store $f.FullName 2>&1; $who = 'Pocitac' }
+    else { $out = & certutil.exe -user -f -addstore $store $f.FullName 2>&1; $who = "$env:USERDOMAIN\$env:USERNAME" }
     if ($LASTEXITCODE -ne 0) { $rc = 1; W "CHYBA $($f.Name) -> $store : $($out | Select-Object -Last 1)" }
-    else { W "OK $($f.Name) -> $env:USERDOMAIN\$env:USERNAME \ $store" }
+    else { W "OK $($f.Name) -> $who \ $store" }
   }
   return $rc
 }
@@ -38,13 +40,14 @@ function Get-LoggedOnUser {
 }
 
 switch ($Mode) {
-  'Import' { exit (Import-ForCurrentUser) }
+  'Import' { exit (Import-Certs) }
+  'MachineCerts' { W 'Import do pocitaca (LocalMachine)'; exit (Import-Certs -Machine) }
 
   'UserCerts' {
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $target = Get-LoggedOnUser
     W "Setup bezi ako: $me ; prihlaseny pouzivatel: $target"
-    if (-not $target -or $target -ieq $me) { W 'Importujem priamo (ten isty ucet).'; exit (Import-ForCurrentUser) }
+    if (-not $target -or $target -ieq $me) { W 'Importujem priamo (ten isty ucet).'; exit (Import-Certs) }
 
     # import ako prihlaseny pouzivatel: jednorazova naplanovana uloha s interaktivnym prihlasenim (bez hesla)
     $task = 'PZS-Import-Certifikatov'

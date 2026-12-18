@@ -79,7 +79,9 @@ SelectTasksLabel2=Vyberte kroky inštalácie a kliknite na Ďalej.
 
 [Tasks]
 Name: "safenet"; Description: "Krok 1: SafeNet Minidriver x64 10.8 R6"; GroupDescription: "Kroky inštalácie:"
-Name: "certs";   Description: "Krok 2: Certifikáty NCZI (používateľ + Root CA do podnikových)"; GroupDescription: "Kroky inštalácie:"
+Name: "certs";   Description: "Krok 2: Certifikáty NCZI (Root CA vždy do podnikových)"; GroupDescription: "Kroky inštalácie:"
+Name: "certs\user";    Description: "do prihláseného používateľa (odporúčané)"; Flags: exclusive
+Name: "certs\machine"; Description: "do počítača – pre všetkých používateľov tohto PC"; Flags: exclusive unchecked
 Name: "pin";     Description: "Krok 3: Úprava opakovaného vyžiadania PIN (karta ostane aktívna 8 h)"; GroupDescription: "Kroky inštalácie:"
 
 [Files]
@@ -162,11 +164,22 @@ begin
   SetStatus('Krok 2/3: {#RootCert} → Dôveryhodné koreňové CA (podnik)');
   if not Exec(ExpandConstant('{sys}\certutil.exe'), '-enterprise -f -addstore Root "' + Dir + '\{#RootCert}"', '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
     AddError('{#RootCert}: certutil kód ' + IntToStr(rc));
-  { ostatné -> prihlásený používateľ (aj keď setup beží pod iným admin účtom) }
-  SetStatus('Krok 2/3: Certifikáty NCZI → prihlásený používateľ…');
-  rc := RunHelper('-Mode UserCerts -CertDir "' + Dir + '" -LeafCert "{#LeafCert}" -RootCert "{#RootCert}"');
-  if rc <> 0 then
-    AddError('Import certifikátov do prihláseného používateľa zlyhal (kód ' + IntToStr(rc) + '). Log: ' + ExpandConstant('{commonappdata}\PZS-Instalator\pzs-instalator.log'));
+  if WizardIsTaskSelected('certs\machine') then
+  begin
+    { ostatné -> počítač (LocalMachine): CA -> Sprostredkujúce CA, koncový -> Iní ľudia; platí pre všetkých používateľov }
+    SetStatus('Krok 2/3: Certifikáty NCZI → počítač (všetci používatelia)…');
+    rc := RunHelper('-Mode MachineCerts -CertDir "' + Dir + '" -LeafCert "{#LeafCert}" -RootCert "{#RootCert}"');
+    if rc <> 0 then
+      AddError('Import certifikátov do počítača zlyhal (kód ' + IntToStr(rc) + '). Log: ' + ExpandConstant('{commonappdata}\PZS-Instalator\pzs-instalator.log'));
+  end
+  else
+  begin
+    { ostatné -> prihlásený používateľ (aj keď setup beží pod iným admin účtom) }
+    SetStatus('Krok 2/3: Certifikáty NCZI → prihlásený používateľ…');
+    rc := RunHelper('-Mode UserCerts -CertDir "' + Dir + '" -LeafCert "{#LeafCert}" -RootCert "{#RootCert}"');
+    if rc <> 0 then
+      AddError('Import certifikátov do prihláseného používateľa zlyhal (kód ' + IntToStr(rc) + '). Log: ' + ExpandConstant('{commonappdata}\PZS-Instalator\pzs-instalator.log'));
+  end;
 end;
 
 { ---------------- Krok 3: PIN – reštart služby Smart Card ---------------- }
