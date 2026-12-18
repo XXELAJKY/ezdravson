@@ -73,7 +73,7 @@ Name: "cs"; MessagesFile: "compiler:Languages\Czech.isl"
 [Messages]
 BeveledLabel=VIAIMAGIA.COM  ·  zostavené {#BuildDate}
 WelcomeLabel1=Inštalácia PZS pre eZdravie
-WelcomeLabel2=Sprievodca vykoná tieto kroky:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n  3. Úprava opakovaného vyžiadania PIN%n%nVerzia balíka: zostavené {#BuildDate}%n%nPred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
+WelcomeLabel2=Sprievodca vykoná tieto kroky:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n  3. Úprava opakovaného vyžiadania PIN%n%nVerzia balíka: zostavené {#BuildDate}%n%nDÔLEŽITÉ: pred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
 SelectTasksDesc=Ktoré kroky sa majú vykonať?
 SelectTasksLabel2=Vyberte kroky inštalácie a kliknite na Ďalej.
 
@@ -86,6 +86,12 @@ Name: "pin";     Description: "Krok 3: Úprava opakovaného vyžiadania PIN (kar
 Source: "{#SafeNetDir}\{#SafeNetMsi}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: safenet
 ; certifikáty do ProgramData, aby ich prečítal aj prihlásený (neadmin) používateľ
 Source: "Certifikaty\*"; DestDir: "{commonappdata}\PZS-Instalator\Certifikaty"; Flags: ignoreversion; Tasks: certs
+; pomocný skript: import do prihláseného používateľa a reštart SCardSvr
+Source: "pzs-helper.ps1"; DestDir: "{commonappdata}\PZS-Instalator"; Flags: ignoreversion
+
+[Dirs]
+; prihlásený používateľ musí vedieť čítať certifikáty a zapisovať do logu
+Name: "{commonappdata}\PZS-Instalator"; Permissions: users-modify
 
 [Registry]
 ; Krok 3 – podľa dokumentu "Úprava registry kľúča": 64-bit aj 32-bit (Wow6432Node) vetva
@@ -96,6 +102,7 @@ Root: HKLM32; Subkey: "Software\Microsoft\Cryptography\Calais"; ValueType: dword
 var
   NeedsRestart: Boolean;
   Errors: String;
+  Warnings: String;
 
 procedure SetStatus(const S: String);
 begin
@@ -131,51 +138,35 @@ begin
     end;
 end;
 
-{ ---------------- Krok 2: Certifikáty ---------------- }
-procedure ImportCert(const FileName: String);
+{ ---------------- pomocný PowerShell ---------------- }
+function RunHelper(const Args: String): Integer;
 var
   rc: Integer;
-  Name, Store, Certutil: String;
-  Ok: Boolean;
 begin
-  Name := ExtractFileName(FileName);
-  Certutil := ExpandConstant('{sys}\certutil.exe');
-  if CompareText(Name, '{#RootCert}') = 0 then
-  begin
-    SetStatus('Krok 2/3: ' + Name + ' → Dôveryhodné koreňové CA (podnik)');
-    Ok := Exec(Certutil, '-enterprise -f -addstore Root "' + FileName + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
-  end
-  else
-  begin
-    if CompareText(Name, '{#LeafCert}') = 0 then Store := 'AddressBook' else Store := 'CA';
-    SetStatus('Krok 2/3: ' + Name + ' → používateľ \ ' + Store);
-    { spustené ako prihlásený používateľ, nie ako admin }
-    Ok := ExecAsOriginalUser(Certutil, '-user -f -addstore ' + Store + ' "' + FileName + '"', '', SW_HIDE, ewWaitUntilTerminated, rc);
-  end;
-  if not Ok then
-    AddError(Name + ': certutil sa nepodarilo spustiť')
-  else if rc <> 0 then
-    AddError(Name + ': certutil kód ' + IntToStr(rc));
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ExpandConstant('{commonappdata}\PZS-Instalator\pzs-helper.ps1') + '" ' + Args +
+      ' -Log "' + ExpandConstant('{commonappdata}\PZS-Instalator\pzs-instalator.log') + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, rc) then
+    rc := -1;
+  Result := rc;
 end;
 
+{ ---------------- Krok 2: Certifikáty ---------------- }
 procedure ImportCerts;
 var
+  rc: Integer;
   Dir: String;
-  FR: TFindRec;
 begin
   Dir := ExpandConstant('{commonappdata}\PZS-Instalator\Certifikaty');
-  if FindFirst(Dir + '\*', FR) then
-  try
-    repeat
-      if (FR.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
-        ImportCert(Dir + '\' + FR.Name);
-    until not FindNext(FR);
-  finally
-    FindClose(FR);
-  end
-  else
-    AddError('Nenašiel som certifikáty v ' + Dir);
-  DelTree(ExpandConstant('{commonappdata}\PZS-Instalator'), True, True, True);
+  { Root CA -> Dôveryhodné koreňové CA (podnik), ako admin }
+  SetStatus('Krok 2/3: {#RootCert} → Dôveryhodné koreňové CA (podnik)');
+  if not Exec(ExpandConstant('{sys}\certutil.exe'), '-enterprise -f -addstore Root "' + Dir + '\{#RootCert}"', '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
+    AddError('{#RootCert}: certutil kód ' + IntToStr(rc));
+  { ostatné -> prihlásený používateľ (aj keď setup beží pod iným admin účtom) }
+  SetStatus('Krok 2/3: Certifikáty NCZI → prihlásený používateľ…');
+  rc := RunHelper('-Mode UserCerts -CertDir "' + Dir + '" -LeafCert "{#LeafCert}" -RootCert "{#RootCert}"');
+  if rc <> 0 then
+    AddError('Import certifikátov do prihláseného používateľa zlyhal (kód ' + IntToStr(rc) + '). Log: ' + ExpandConstant('{commonappdata}\PZS-Instalator\pzs-instalator.log'));
 end;
 
 { ---------------- Krok 3: PIN – reštart služby Smart Card ---------------- }
@@ -184,9 +175,16 @@ var
   rc: Integer;
 begin
   SetStatus('Krok 3/3: Reštartujem službu Smart Card (SCardSvr)…');
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      '-NoProfile -Command "Restart-Service SCardSvr -Force"', '', SW_HIDE, ewWaitUntilTerminated, rc) or (rc <> 0) then
-    AddError('Službu SCardSvr sa nepodarilo reštartovať (kód ' + IntToStr(rc) + '). Pomôže reštart PC.');
+  rc := RunHelper('-Mode SCard');
+  if rc <> 0 then
+    Warnings := Warnings + 'Nastavenie PIN je zapísané. Službu čítačky kariet sa nepodarilo reštartovať hneď, nastavenie sa prejaví po vytiahnutí karty alebo po reštarte PC.';
+end;
+
+{ po skončení zmazať certifikáty a skript, log nechať }
+procedure Cleanup;
+begin
+  DelTree(ExpandConstant('{commonappdata}\PZS-Instalator\Certifikaty'), True, True, True);
+  DeleteFile(ExpandConstant('{commonappdata}\PZS-Instalator\pzs-helper.ps1'));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -197,6 +195,7 @@ begin
     if WizardIsTaskSelected('safenet') then InstallSafeNet;
     if WizardIsTaskSelected('certs') then ImportCerts;
     if WizardIsTaskSelected('pin') then RestartSmartCardService;
+    Cleanup;
     WizardForm.ProgressGauge.Style := npbstNormal;
     if Errors <> '' then
       SuppressibleMsgBox('Inštalácia skončila s chybami:' + #13#10#13#10 + Errors, mbError, MB_OK, IDOK);
@@ -209,4 +208,6 @@ begin
   if (CurPageID = wpFinished) and NeedsRestart then
     WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
       'SafeNet odporúča reštart počítača. Nemusíte ho robiť hneď – reštartujte PC neskôr, keď sa vám to hodí.';
+  if (CurPageID = wpFinished) and (Warnings <> '') then
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 + Warnings;
 end;
