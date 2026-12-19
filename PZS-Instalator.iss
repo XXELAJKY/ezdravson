@@ -125,6 +125,14 @@ var
   rc: Integer;
   Params: String;
 begin
+  { Windows na ARM (napr. Parallels na Macu s Apple čipom): x64 ovládač SafeNet IDPrime
+    nemá podpis od Microsoftu a vynútená integrita kódu ho odmietne (setupapi 0x800B0109) }
+  if IsArm64 then
+  begin
+    Log('ARM64 Windows – SafeNet x64 preskočený');
+    Warnings := Warnings + 'SafeNet sa nenainštaloval: tento počítač má Windows pre ARM (napr. Mac s Apple čipom) a dodaná verzia SafeNet je len pre x64 počítače. Certifikáty a nastavenie PIN sú hotové.' + #13#10#13#10;
+    Exit;
+  end;
   SetStatus('Krok 1/3: Inštalujem SafeNet Minidriver x64…');
   Params := '/i "' + ExpandConstant('{tmp}\{#SafeNetMsi}') + '" /qn /norestart /l*v "' +
             ExpandConstant('{%TEMP}\safenet-install.log') + '"';
