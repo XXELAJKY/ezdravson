@@ -1,0 +1,106 @@
+# Zostavenie inštalátora a zverejnenie ako GitHub Release "latest-build".
+# Spúšťa sa LEN RUČNE: Actions -> "Vydanie inštalátora" -> Run workflow.
+# Inštalátory si odtiaľ berú aktualizácie (latest.txt + PZS-Instalator.exe).
+#
+# SafeNet MSI sa berie z oficiálneho balíka install_PZS.zip na stránke NCZI (ezdravotnictvo.sk).
+# Nepovinný secret SAFENET_MSI_URL = náhradná priama adresa MSI, ak by stránka nefungovala.
+name: Vydanie inštalátora
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vydanie
+  cancel-in-progress: false
+
+jobs:
+  vydanie:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inno Setup 7 (NuGet Tools.InnoSetup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://www.nuget.org/api/v2/package/Tools.InnoSetup/7.1.1' -OutFile inno.zip
+          Expand-Archive inno.zip -DestinationPath inno
+          $iscc = Get-ChildItem inno -Recurse -Filter ISCC.exe | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe sa v balíku nenašiel' }
+          $lang = Join-Path $iscc.DirectoryName 'Languages'
+          if (-not (Test-Path "$lang\Slovak.isl")) {
+            try {
+              Invoke-WebRequest 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Slovak.isl' -OutFile "$lang\Slovak.isl"
+            } catch { Write-Warning 'Slovak.isl sa nepodarilo stiahnuť, použije sa čeština' }
+          }
+          "ISCC=$($iscc.FullName)" >> $env:GITHUB_ENV
+
+      - name: SafeNet MSI z oficiálneho balíka NCZI (install_PZS.zip)
+        shell: pwsh
+        env:
+          PZS_PAGE: https://www.ezdravotnictvo.sk/sk/-/pzs-instalacia-citacky-a-karty-epzp
+          MSI_URL: ${{ secrets.SAFENET_MSI_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = 'SafeNet-Minidriver R6 Post GA\MSI\X64'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $msi = Join-Path $dir 'SafeNet-Minidriver-x64-10.8-R6.msi'
+          if ($env:MSI_URL) {
+            # náhradný zdroj, ak by stránka NCZI nefungovala
+            Invoke-WebRequest $env:MSI_URL -OutFile $msi
+          } else {
+            # odkaz na ZIP má v adrese ID a čas, ktoré sa pri novej verzii menia -> nájsť ho na stránke
+            $html = (Invoke-WebRequest $env:PZS_PAGE -UseBasicParsing).Content
+            $m = [regex]::Match($html, 'href="(/documents/[^"]*install_PZS\.zip[^"]*)"', 'IgnoreCase')
+            if (-not $m.Success) { throw "Odkaz na install_PZS.zip sa na stránke $env:PZS_PAGE nenašiel" }
+            $zipUrl = 'https://www.ezdravotnictvo.sk' + [System.Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
+            Write-Host "Balík NCZI: $zipUrl"
+            Invoke-WebRequest $zipUrl -OutFile pzs.zip
+            Write-Host "SHA-256 ZIP: $((Get-FileHash pzs.zip -Algorithm SHA256).Hash)"
+            Expand-Archive pzs.zip -DestinationPath pzs
+            $src = Get-ChildItem pzs -Recurse -Filter 'SafeNet-Minidriver-x64*.msi' | Select-Object -First 1
+            if (-not $src) { throw 'V balíku NCZI sa nenašlo SafeNet-Minidriver-x64*.msi' }
+            Write-Host "MSI z balíka: $($src.Name)"
+            Copy-Item $src.FullName $msi
+          }
+          # 10.8 R6 (stav 21.12.2026) má 5974a6d4...04cc; iná hodnota = NCZI vydalo novú verziu
+          Write-Host "SHA-256 MSI: $((Get-FileHash $msi -Algorithm SHA256).Hash)"
+
+      - name: Kompilácia
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # verzia = slovenský čas zostavenia RRRRMMDDHHMM (musí sa zhodovať s latest.txt)
+          $now = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Central Europe Standard Time')
+          $ver = $now.ToString('yyyyMMddHHmm')
+          & $env:ISCC "/DUpdateVer=$ver" PZS-Instalator.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC skončil s kódom $LASTEXITCODE" }
+          $exe = Get-ChildItem Output -Filter 'PZS-Instalator-*.exe' | Select-Object -First 1
+          New-Item -ItemType Directory files | Out-Null
+          Copy-Item $exe.FullName files\PZS-Instalator.exe
+          Compress-Archive files\PZS-Instalator.exe files\PZS-Instalator.zip
+          $sha = (Get-FileHash files\PZS-Instalator.exe -Algorithm SHA256).Hash.ToLower()
+          @(
+            "version=$ver"
+            "date=$($now.ToString('dd.MM.yyyy HH:mm'))"
+            "file=PZS-Instalator.exe"
+            "sha256=$sha"
+          ) | Set-Content files\latest.txt -Encoding ascii
+          Get-Content files\latest.txt
+          "VER_DATE=$($now.ToString('dd.MM.yyyy HH:mm'))" >> $env:GITHUB_ENV
+
+      - name: Zverejnenie (Release latest-build)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest-build --cleanup-tag -y || true
+          gh release create latest-build files/PZS-Instalator.exe files/PZS-Instalator.zip files/latest.txt \
+            --target "$GITHUB_SHA" --latest \
+            --title "Inštalátor PZS – $VER_DATE" \
+            --notes "Najnovšie zostavenie inštalátora PZS ($VER_DATE, ${GITHUB_SHA::7}). Stiahnite PZS-Instalator.exe alebo PZS-Instalator.zip."

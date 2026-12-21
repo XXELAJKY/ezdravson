@@ -20,6 +20,13 @@
 #define BuildDate    GetDateTimeString('dd/mm/yyyy', '.', ':')
 #define BuildStamp   GetDateTimeString('yyyy/mm/dd', '-', ':')
 #define BuildVer     GetDateTimeString('yyyy/mm/dd', '.', ':')
+; číslo verzie pre automatické aktualizácie (RRRRMMDDHHMM); CI ho posiela cez /DUpdateVer=…,
+; aby sa zhodovalo s latest.txt vo vydaní na GitHube
+#ifndef UpdateVer
+  #define UpdateVer  GetDateTimeString('yyyymmddhhnn', '-', ':')
+#endif
+; pevná adresa najnovšieho vydania (GitHub Releases, značka latest-build)
+#define UpdateFeed   "https://github.com/XXELAJKY/ezdravson/releases/download/latest-build"
 #define SafeNetDir   "SafeNet-Minidriver R6 Post GA\MSI\X64"
 #define SafeNetMsi   "SafeNet-Minidriver-x64-10.8-R6.msi"
 #define RootCert     "NCZI_RootCA-1.crt"
@@ -71,7 +78,7 @@ Name: "cs"; MessagesFile: "compiler:Languages\Czech.isl"
 #endif
 
 [Messages]
-BeveledLabel=VIAIMAGIA.COM  ·  zostavené {#BuildDate}
+BeveledLabel=VIAIMAGIA.COM  ·  zostavené {#BuildDate}  ·  verzia {#UpdateVer}
 WelcomeLabel1=Inštalácia PZS pre eZdravie
 WelcomeLabel2=Sprievodca vykoná tieto kroky:%n%n  1. SafeNet Minidriver x64 (ovládač čipovej karty / tokenu)%n  2. Certifikáty NCZI%n  3. Úprava opakovaného vyžiadania PIN%n%nVerzia balíka: zostavené {#BuildDate}%n%nDÔLEŽITÉ: pred pokračovaním vyberte čipovú kartu z čítačky a zatvorte prehliadače.
 SelectTasksDesc=Ktoré kroky sa majú vykonať?
@@ -105,6 +112,9 @@ var
   NeedsRestart: Boolean;
   Errors: String;
   Warnings: String;
+  UpdatePage: TDownloadWizardPage;
+  UpdateChecked: Boolean;
+  ForceClose: Boolean;
 
 procedure SetStatus(const S: String);
 begin
@@ -117,6 +127,146 @@ procedure AddError(const S: String);
 begin
   Errors := Errors + '• ' + S + #13#10;
   Log('CHYBA: ' + S);
+end;
+
+{ ---------------- Automatické aktualizácie z GitHubu ----------------
+  Na stránke Vitajte po kliknutí na Ďalej sprievodca stiahne malý súbor latest.txt
+  z {#UpdateFeed}. Ak je tam novšia verzia, ponúkne jej stiahnutie,
+  overí SHA-256, spustí novú verziu a sám sa zatvorí.
+  Akákoľvek chyba (bez internetu, GitHub nedostupný…) sa len zapíše do logu
+  a pokračuje sa s touto verziou. Vypnutie: parameter /NOUPDATE. }
+
+function HasParam(const Name: String): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  for i := 1 to ParamCount do
+    if CompareText(ParamStr(i), Name) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function OnUpdateProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
+begin
+  Result := True;
+end;
+
+{ hodnota "kluc=hodnota" zo súboru latest.txt }
+function ReadKey(Lines: TArrayOfString; const Key: String): String;
+var
+  i, p: Integer;
+begin
+  Result := '';
+  for i := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    p := Pos('=', Lines[i]);
+    if (p > 1) and (CompareText(Trim(Copy(Lines[i], 1, p - 1)), Key) = 0) then
+    begin
+      Result := Trim(Copy(Lines[i], p + 1, Length(Lines[i])));
+      Exit;
+    end;
+  end;
+end;
+
+function IsDigits(const S: String): Boolean;
+var
+  i: Integer;
+begin
+  Result := S <> '';
+  for i := 1 to Length(S) do
+    if (S[i] < '0') or (S[i] > '9') then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
+
+{ True = spustila sa novšia verzia, tento sprievodca sa má zavrieť }
+function CheckForUpdate: Boolean;
+var
+  Lines: TArrayOfString;
+  NewVer, NewDate, NewFile, NewSha, Target: String;
+  rc: Integer;
+begin
+  Result := False;
+  if UpdateChecked or WizardSilent or HasParam('/NOUPDATE') then Exit;
+  UpdateChecked := True;
+  try
+    UpdatePage.Clear;
+    UpdatePage.Add('{#UpdateFeed}/latest.txt', 'latest.txt', '');
+    UpdatePage.Show;
+    try
+      UpdatePage.Download;
+    finally
+      UpdatePage.Hide;
+    end;
+    if not LoadStringsFromFile(ExpandConstant('{tmp}\latest.txt'), Lines) then Exit;
+    NewVer  := ReadKey(Lines, 'version');
+    NewDate := ReadKey(Lines, 'date');
+    NewFile := ReadKey(Lines, 'file');
+    NewSha  := LowerCase(ReadKey(Lines, 'sha256'));
+    Log('Aktualizácie: táto verzia {#UpdateVer}, na GitHube ' + NewVer);
+    { verzie sú RRRRMMDDHHMM, rovnako dlhé čísla sa dajú porovnať ako text }
+    if not IsDigits(NewVer) or (Length(NewVer) <> Length('{#UpdateVer}')) or
+       (CompareStr(NewVer, '{#UpdateVer}') <= 0) then Exit;
+    if (NewFile = '') or (Pos('/', NewFile) > 0) or (Pos('\', NewFile) > 0) or (Length(NewSha) <> 64) then
+    begin
+      Log('Aktualizácie: latest.txt nie je úplný – preskakujem');
+      Exit;
+    end;
+    if MsgBox('Je dostupná novšia verzia inštalátora PZS (zostavená ' + NewDate + ').' + #13#10 +
+              'Táto verzia je zostavená {#BuildDate}.' + #13#10#13#10 +
+              'Stiahnuť a spustiť novšiu verziu? (odporúčané)', mbConfirmation, MB_YESNO) <> IDYES then
+    begin
+      Log('Aktualizácie: používateľ pokračuje so starou verziou');
+      Exit;
+    end;
+    UpdatePage.Clear;
+    UpdatePage.Add('{#UpdateFeed}/' + NewFile, 'PZS-Instalator-novy.exe', NewSha);
+    UpdatePage.Show;
+    try
+      UpdatePage.Download;   { pri nezhode SHA-256 vyhodí chybu a súbor zmaže }
+    finally
+      UpdatePage.Hide;
+    end;
+    { {tmp} sa po zatvorení tohto sprievodcu maže – nová verzia sa spustí z %TEMP% }
+    Target := ExpandConstant('{%TEMP}\PZS-Instalator-' + NewVer + '.exe');
+    if not FileCopy(ExpandConstant('{tmp}\PZS-Instalator-novy.exe'), Target, False) then
+      RaiseException('Nepodarilo sa uložiť ' + Target);
+    if not Exec(Target, '/NOUPDATE', '', SW_SHOWNORMAL, ewNoWait, rc) then
+      RaiseException('Novú verziu sa nepodarilo spustiť: ' + SysErrorMessage(rc));
+    Log('Aktualizácie: spustená verzia ' + NewVer + ', táto sa zatvára');
+    Result := True;
+  except
+    Log('Aktualizácie: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure InitializeWizard;
+begin
+  UpdatePage := CreateDownloadPage('Kontrola aktualizácií',
+    'Zisťujem, či na GitHube nie je novšia verzia inštalátora…', @OnUpdateProgress);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpWelcome then
+    if CheckForUpdate then
+    begin
+      ForceClose := True;
+      Result := False;
+      WizardForm.Close;
+    end;
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  if ForceClose then
+    Confirm := False;
 end;
 
 { ---------------- Krok 1: SafeNet ---------------- }
