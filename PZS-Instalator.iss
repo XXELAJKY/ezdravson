@@ -234,7 +234,7 @@ begin
     end;
     // priečinok tmp sa po zatvorení tohto sprievodcu maže – nová verzia sa spustí z %TEMP%
     Target := ExpandConstant('{%TEMP}\PZS-Instalator-' + NewVer + '.exe');
-    if not FileCopy(ExpandConstant('{tmp}\PZS-Instalator-novy.exe'), Target, False) then
+    if not CopyFile(ExpandConstant('{tmp}\PZS-Instalator-novy.exe'), Target, False) then
       RaiseException('Nepodarilo sa uložiť ' + Target);
     if not Exec(Target, '/NOUPDATE', '', SW_SHOWNORMAL, ewNoWait, rc) then
       RaiseException('Novú verziu sa nepodarilo spustiť: ' + SysErrorMessage(rc));
