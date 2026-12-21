@@ -57,5 +57,6 @@ sha256=…
 
 Vydanie robí workflow **Vydanie inštalátora** (`.github/workflows/vydanie.yml`), spúšťa sa
 **len ručne** (Actions → Vydanie inštalátora → Run workflow). Zostaví `.exe`, `.zip` a `latest.txt`
-a nahradí nimi vydanie `latest-build`. Potrebuje secret `SAFENET_MSI_URL` (adresa MSI, ktoré nie je v repe)
-a voliteľne `SAFENET_MSI_SHA256`.
+a nahradí nimi vydanie `latest-build`. SafeNet MSI si stiahne z oficiálneho balíka `install_PZS.zip`
+na stránke NCZI (odkaz hľadá na stránke, takže zvládne aj novšiu verziu balíka). Nepovinný secret
+`SAFENET_MSI_URL` slúži ako náhradná priama adresa MSI.

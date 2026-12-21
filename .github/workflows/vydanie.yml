@@ -2,9 +2,8 @@
 # Spúšťa sa LEN RUČNE: Actions -> "Vydanie inštalátora" -> Run workflow.
 # Inštalátory si odtiaľ berú aktualizácie (latest.txt + PZS-Instalator.exe).
 #
-# Potrebné nastavenie (Settings -> Secrets and variables -> Actions):
-#   SAFENET_MSI_URL     HTTPS adresa, odkiaľ sa stiahne SafeNet-Minidriver-x64-10.8-R6.msi
-#   SAFENET_MSI_SHA256  (nepovinné) SHA-256 toho MSI na kontrolu
+# SafeNet MSI sa berie z oficiálneho balíka install_PZS.zip na stránke NCZI (ezdravotnictvo.sk).
+# Nepovinný secret SAFENET_MSI_URL = náhradná priama adresa MSI, ak by stránka nefungovala.
 name: Vydanie inštalátora
 
 on:
@@ -39,22 +38,37 @@ jobs:
           }
           "ISCC=$($iscc.FullName)" >> $env:GITHUB_ENV
 
-      - name: SafeNet MSI (zo secretu, nie je v repe)
+      - name: SafeNet MSI z oficiálneho balíka NCZI (install_PZS.zip)
         shell: pwsh
         env:
+          PZS_PAGE: https://www.ezdravotnictvo.sk/sk/-/pzs-instalacia-citacky-a-karty-epzp
           MSI_URL: ${{ secrets.SAFENET_MSI_URL }}
-          MSI_SHA: ${{ secrets.SAFENET_MSI_SHA256 }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:MSI_URL) { throw 'Chýba secret SAFENET_MSI_URL' }
+          $ProgressPreference = 'SilentlyContinue'
           $dir = 'SafeNet-Minidriver R6 Post GA\MSI\X64'
           New-Item -ItemType Directory -Force $dir | Out-Null
           $msi = Join-Path $dir 'SafeNet-Minidriver-x64-10.8-R6.msi'
-          Invoke-WebRequest $env:MSI_URL -OutFile $msi
-          if ($env:MSI_SHA) {
-            $h = (Get-FileHash $msi -Algorithm SHA256).Hash
-            if ($h -ne $env:MSI_SHA.Trim().ToUpper()) { throw "SHA-256 MSI nesedí: $h" }
+          if ($env:MSI_URL) {
+            # náhradný zdroj, ak by stránka NCZI nefungovala
+            Invoke-WebRequest $env:MSI_URL -OutFile $msi
+          } else {
+            # odkaz na ZIP má v adrese ID a čas, ktoré sa pri novej verzii menia -> nájsť ho na stránke
+            $html = (Invoke-WebRequest $env:PZS_PAGE -UseBasicParsing).Content
+            $m = [regex]::Match($html, 'href="(/documents/[^"]*install_PZS\.zip[^"]*)"', 'IgnoreCase')
+            if (-not $m.Success) { throw "Odkaz na install_PZS.zip sa na stránke $env:PZS_PAGE nenašiel" }
+            $zipUrl = 'https://www.ezdravotnictvo.sk' + [System.Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
+            Write-Host "Balík NCZI: $zipUrl"
+            Invoke-WebRequest $zipUrl -OutFile pzs.zip
+            Write-Host "SHA-256 ZIP: $((Get-FileHash pzs.zip -Algorithm SHA256).Hash)"
+            Expand-Archive pzs.zip -DestinationPath pzs
+            $src = Get-ChildItem pzs -Recurse -Filter 'SafeNet-Minidriver-x64*.msi' | Select-Object -First 1
+            if (-not $src) { throw 'V balíku NCZI sa nenašlo SafeNet-Minidriver-x64*.msi' }
+            Write-Host "MSI z balíka: $($src.Name)"
+            Copy-Item $src.FullName $msi
           }
+          # 10.8 R6 (stav 21.12.2026) má 5974a6d4...04cc; iná hodnota = NCZI vydalo novú verziu
+          Write-Host "SHA-256 MSI: $((Get-FileHash $msi -Algorithm SHA256).Hash)"
 
       - name: Kompilácia
         shell: pwsh
