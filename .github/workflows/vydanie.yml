@@ -1,0 +1,92 @@
+# Zostavenie inštalátora a zverejnenie ako GitHub Release "latest-build".
+# Spúšťa sa LEN RUČNE: Actions -> "Vydanie inštalátora" -> Run workflow.
+# Inštalátory si odtiaľ berú aktualizácie (latest.txt + PZS-Instalator.exe).
+#
+# Potrebné nastavenie (Settings -> Secrets and variables -> Actions):
+#   SAFENET_MSI_URL     HTTPS adresa, odkiaľ sa stiahne SafeNet-Minidriver-x64-10.8-R6.msi
+#   SAFENET_MSI_SHA256  (nepovinné) SHA-256 toho MSI na kontrolu
+name: Vydanie inštalátora
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vydanie
+  cancel-in-progress: false
+
+jobs:
+  vydanie:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inno Setup 7 (NuGet Tools.InnoSetup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://www.nuget.org/api/v2/package/Tools.InnoSetup/7.1.1' -OutFile inno.zip
+          Expand-Archive inno.zip -DestinationPath inno
+          $iscc = Get-ChildItem inno -Recurse -Filter ISCC.exe | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe sa v balíku nenašiel' }
+          $lang = Join-Path $iscc.DirectoryName 'Languages'
+          if (-not (Test-Path "$lang\Slovak.isl")) {
+            try {
+              Invoke-WebRequest 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Slovak.isl' -OutFile "$lang\Slovak.isl"
+            } catch { Write-Warning 'Slovak.isl sa nepodarilo stiahnuť, použije sa čeština' }
+          }
+          "ISCC=$($iscc.FullName)" >> $env:GITHUB_ENV
+
+      - name: SafeNet MSI (zo secretu, nie je v repe)
+        shell: pwsh
+        env:
+          MSI_URL: ${{ secrets.SAFENET_MSI_URL }}
+          MSI_SHA: ${{ secrets.SAFENET_MSI_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:MSI_URL) { throw 'Chýba secret SAFENET_MSI_URL' }
+          $dir = 'SafeNet-Minidriver R6 Post GA\MSI\X64'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $msi = Join-Path $dir 'SafeNet-Minidriver-x64-10.8-R6.msi'
+          Invoke-WebRequest $env:MSI_URL -OutFile $msi
+          if ($env:MSI_SHA) {
+            $h = (Get-FileHash $msi -Algorithm SHA256).Hash
+            if ($h -ne $env:MSI_SHA.Trim().ToUpper()) { throw "SHA-256 MSI nesedí: $h" }
+          }
+
+      - name: Kompilácia
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # verzia = slovenský čas zostavenia RRRRMMDDHHMM (musí sa zhodovať s latest.txt)
+          $now = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Central Europe Standard Time')
+          $ver = $now.ToString('yyyyMMddHHmm')
+          & $env:ISCC "/DUpdateVer=$ver" PZS-Instalator.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC skončil s kódom $LASTEXITCODE" }
+          $exe = Get-ChildItem Output -Filter 'PZS-Instalator-*.exe' | Select-Object -First 1
+          New-Item -ItemType Directory files | Out-Null
+          Copy-Item $exe.FullName files\PZS-Instalator.exe
+          Compress-Archive files\PZS-Instalator.exe files\PZS-Instalator.zip
+          $sha = (Get-FileHash files\PZS-Instalator.exe -Algorithm SHA256).Hash.ToLower()
+          @(
+            "version=$ver"
+            "date=$($now.ToString('dd.MM.yyyy HH:mm'))"
+            "file=PZS-Instalator.exe"
+            "sha256=$sha"
+          ) | Set-Content files\latest.txt -Encoding ascii
+          Get-Content files\latest.txt
+          "VER_DATE=$($now.ToString('dd.MM.yyyy HH:mm'))" >> $env:GITHUB_ENV
+
+      - name: Zverejnenie (Release latest-build)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest-build --cleanup-tag -y || true
+          gh release create latest-build files/PZS-Instalator.exe files/PZS-Instalator.zip files/latest.txt \
+            --target "$GITHUB_SHA" --latest \
+            --title "Inštalátor PZS – $VER_DATE" \
+            --notes "Najnovšie zostavenie inštalátora PZS ($VER_DATE, ${GITHUB_SHA::7}). Stiahnite PZS-Instalator.exe alebo PZS-Instalator.zip."

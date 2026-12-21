@@ -32,3 +32,30 @@ SafeNet-Minidriver R6 Post GA\MSI\X64\SafeNet-Minidriver-x64-10.8-R6.msi
 
 Potom otvor `PZS-Instalator.iss` v Inno Setup 7 a skompiluj. Výsledok bude v `Output\PZS-Instalator-RRRR-MM-DD.exe` (dátum zostavenia je aj v sprievodcovi a vo vlastnostiach .exe).
 Ak nemáš `Languages\Slovak.isl`, skript použije češtinu.
+
+## Automatické aktualizácie
+
+Sprievodca po kliknutí na **Ďalej** na úvodnej stránke stiahne malý súbor
+`latest.txt` z vydania `latest-build` tohto repozitára:
+
+```
+https://github.com/XXELAJKY/ezdravson/releases/download/latest-build/latest.txt
+```
+
+Ak je tam novšia verzia (číslo `RRRRMMDDHHMM`), ponúkne jej stiahnutie, overí SHA-256,
+spustí novú verziu a sám sa zatvorí. Bez internetu alebo pri chybe pokračuje so svojou verziou
+(chyba je len v logu). Kontrolu vypne parameter `/NOUPDATE`; v tichom režime sa nekontroluje.
+
+`latest.txt` vyzerá takto:
+
+```
+version=202612211830
+date=21.12.2026 18:30
+file=PZS-Instalator.exe
+sha256=…
+```
+
+Vydanie robí workflow **Vydanie inštalátora** (`.github/workflows/vydanie.yml`), spúšťa sa
+**len ručne** (Actions → Vydanie inštalátora → Run workflow). Zostaví `.exe`, `.zip` a `latest.txt`
+a nahradí nimi vydanie `latest-build`. Potrebuje secret `SAFENET_MSI_URL` (adresa MSI, ktoré nie je v repe)
+a voliteľne `SAFENET_MSI_SHA256`.
